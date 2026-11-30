@@ -6,6 +6,8 @@ from curl_cffi import requests
 from bs4 import BeautifulSoup
 from tqdm import tqdm
 
+from common import price_per_m2
+
 LISTING_URL = "https://www.fotocasa.es/ca/comprar/pisos/igualada/totes-les-zones/l?maxPrice=250000" # ?maxPrice=200000
 BASE_URL = "https://www.fotocasa.es"
 HEADERS = {"Accept-Language": "ca-ES,ca;q=0.9,es;q=0.8"}
@@ -100,6 +102,7 @@ def _extract_items(soup):
                     "description": item.get("description") or "N/A",
                     "rooms": f"{rooms_val} hab." if rooms_val else "N/A",
                     "surface": f"{surface_val} m\u00b2" if surface_val else "N/A",
+                    "price_m2": price_per_m2(item.get("price"), surface_val),
                 })
             if result:
                 return result

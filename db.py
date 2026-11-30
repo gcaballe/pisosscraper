@@ -35,6 +35,7 @@ def _ensure_tables(cursor):
             url                   VARCHAR(1000),
             rooms                 VARCHAR(50),
             surface               VARCHAR(50),
+            price_m2              INT,
             zone                  VARCHAR(200),
             description           TEXT,
             external_id           VARCHAR(100),
@@ -58,6 +59,7 @@ def _ensure_tables(cursor):
         ("terraza",                "TINYINT(1)"),
         ("certificado_energetico", "VARCHAR(5)"),
         ("inmobiliaria",           "VARCHAR(200)"),
+        ("price_m2",               "INT"),
     ]:
         cursor.execute(
             f"ALTER TABLE houses ADD COLUMN IF NOT EXISTS {col} {definition}"
@@ -84,9 +86,9 @@ def save_scan(website, offers):
                     """INSERT INTO houses
                            (scan_id, name, price, url, rooms, surface, zone, description,
                             external_id, planta, ascensor, orientacion,
-                            trastero, terraza, certificado_energetico, inmobiliaria)
+                            trastero, terraza, certificado_energetico, inmobiliaria, price_m2)
                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
-                               %s, %s, %s, %s, %s, %s, %s, %s)""",
+                               %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (
                         scan_id,
                         _val(offer.get("name")),
@@ -104,6 +106,7 @@ def save_scan(website, offers):
                         offer.get("terraza"),
                         offer.get("certificado_energetico"),
                         offer.get("inmobiliaria"),
+                        offer.get("price_m2"),
                     ),
                 )
         conn.commit()

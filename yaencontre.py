@@ -6,6 +6,8 @@ import base64
 from curl_cffi import requests
 from tqdm import tqdm
 
+from common import price_per_m2
+
 LISTING_URL = "https://www.yaencontre.com/venta/pisos/igualada/f--250000euros"
 BASE_URL = "https://www.yaencontre.com"
 HEADERS = {"Accept-Language": "es-ES,es;q=0.9"}
@@ -151,6 +153,7 @@ def _parse_detail(item, property_id, url):
         "url": url,
         "rooms": f"{rooms} hab." if rooms else "N/A",
         "surface": f"{area} m\u00b2" if area else "N/A",
+        "price_m2": price_per_m2(price_val, area),
         "zone": zone,
         "description": description or None,
         "planta": planta,

@@ -6,8 +6,16 @@ import pymysql.cursors
 from flask import Flask, g, render_template_string, request, url_for
 
 import db
+from common import price_per_m2
 
 app = Flask(__name__)
+
+
+@app.template_filter("eur_m2")
+def eur_m2(h):
+    """Stored €/m², or computed from price/surface for rows scraped before the column existed."""
+    v = h.get("price_m2") or price_per_m2(h.get("price"), h.get("surface"))
+    return f"{v:,} €/m²".replace(",", ".") if v else "—"
 
 PER_PAGE_DEFAULT = 50
 
@@ -72,11 +80,11 @@ HOUSES_TPL = """
 <a href="{{url_for('houses')}}">clear</a>
 </form>
 <p class="muted">{{total}} result(s) — page {{page}} of {{pages}}</p>
-<table><tr><th>ID</th><th>Name</th><th>Price</th><th>Rooms</th><th>Surface</th><th>Zone</th><th>Website / Scan</th><th>Ext. ID</th></tr>
+<table><tr><th>ID</th><th>Name</th><th>Price</th><th>€/m²</th><th>Rooms</th><th>Surface</th><th>Zone</th><th>Website / Scan</th><th>Ext. ID</th></tr>
 {% for h in rows %}
 <tr><td><a href="{{url_for('house_detail', hid=h.id)}}">{{h.id}}</a></td>
 <td><a href="{{url_for('house_detail', hid=h.id)}}">{{h.name or '—'}}</a><br><span class="muted">{{h.inmobiliaria or ''}}</span></td>
-<td>{{h.price or '—'}}</td><td>{{h.rooms or '—'}}</td><td>{{h.surface or '—'}}</td>
+<td>{{h.price or '—'}}</td><td>{{h|eur_m2}}</td><td>{{h.rooms or '—'}}</td><td>{{h.surface or '—'}}</td>
 <td>{{h.zone or '—'}}</td><td>{{h.website}} #{{h.scan_id}}<br><span class="muted">{{h.timestamp}}</span></td>
 <td>{{h.external_id or '—'}}</td></tr>
 {% endfor %}</table>
@@ -90,7 +98,7 @@ DETAIL_TPL = """
 <style>{{css}}</style></head><body>
 <nav><a href="{{url_for('scans')}}">Scans</a><a href="{{url_for('houses')}}">Houses</a><a href="{{url_for('compare')}}">Compare</a></nav>
 <h1>{{h.name or 'House #%d' % h.id}}</h1>
-<p><b>{{h.price or '—'}}</b> · {{h.rooms or '—'}} · {{h.surface or '—'}} · {{h.zone or '—'}}</p>
+<p><b>{{h.price or '—'}}</b> · {{h|eur_m2}} · {{h.rooms or '—'}} · {{h.surface or '—'}} · {{h.zone or '—'}}</p>
 <p class="muted">Seen in {{h.website}} scan #{{h.scan_id}} ({{h.timestamp}}) · ext_id={{h.external_id or '—'}}</p>
 {% if h.url %}<p><a href="{{h.url}}" target="_blank">original listing ↗</a></p>{% endif %}
 <table>
@@ -107,12 +115,12 @@ DETAIL_TPL = """
 </table>
 <h2>History across scans ({{history|length}})</h2>
 <p class="muted">Matched by {% if h.external_id %}external_id={{h.external_id}}{% else %}url{% endif %}</p>
-<table><tr><th>Row</th><th>Scan</th><th>Date</th><th>Price</th><th>Name</th></tr>
+<table><tr><th>Row</th><th>Scan</th><th>Date</th><th>Price</th><th>€/m²</th><th>Name</th></tr>
 {% for r in history %}
 <tr {% if r.id==h.id %}style="background:#ffe"{% endif %}>
 <td><a href="{{url_for('house_detail', hid=r.id)}}">{{r.id}}</a></td>
 <td>#{{r.scan_id}} ({{r.website}})</td><td>{{r.timestamp}}</td>
-<td>{{r.price or '—'}}</td><td>{{r.name or '—'}}</td></tr>
+<td>{{r.price or '—'}}</td><td>{{r|eur_m2}}</td><td>{{r.name or '—'}}</td></tr>
 {% endfor %}</table>
 </body></html>
 """
@@ -244,11 +252,11 @@ def house_detail(hid):
         if h is None:
             return "Not found", 404
         if h.get("external_id"):
-            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, s.website, s.timestamp "
+            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, s.website, s.timestamp "
                         "FROM houses h JOIN scans s ON h.scan_id=s.id "
                         "WHERE h.external_id=%s ORDER BY s.timestamp", (h["external_id"],))
         else:
-            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, s.website, s.timestamp "
+            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, s.website, s.timestamp "
                         "FROM houses h JOIN scans s ON h.scan_id=s.id "
                         "WHERE h.url=%s ORDER BY s.timestamp", (h["url"],))
         history = cur.fetchall()

@@ -5,6 +5,8 @@ from curl_cffi import requests
 from bs4 import BeautifulSoup
 from tqdm import tqdm
 
+from common import price_per_m2
+
 LISTING_URL = "https://www.idealista.com/venta-viviendas/igualada-barcelona/con-precio-hasta_250000/" # "https://www.idealista.com/venta-viviendas/igualada-barcelona/con-precio-hasta_180000/"
 BASE_URL = "https://www.idealista.com"
 HEADERS = {
@@ -162,6 +164,7 @@ def _parse_detail(soup, url):
         "url": url,
         "rooms": rooms,
         "surface": surface,
+        "price_m2": price_per_m2(price, surface),
         "zone": zone,
         "description": description,
         "planta": planta,

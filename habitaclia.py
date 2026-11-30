@@ -5,6 +5,8 @@ import json
 from curl_cffi import requests
 from tqdm import tqdm
 
+from common import price_per_m2
+
 LISTING_URL = "https://www.habitaclia.com/comprar/viviendas/barcelona-provincia/igualada/s?maxPrice=220000"
 BASE_URL = "https://www.habitaclia.com"
 HEADERS = {"Accept-Language": "es-ES,es;q=0.9"}
@@ -82,6 +84,7 @@ def _parse_item(item):
         "url": url,
         "rooms": f"{rooms} hab." if rooms else "N/A",
         "surface": f"{surface} m\u00b2" if surface else "N/A",
+        "price_m2": price_per_m2(amount, surface),
         "zone": location.get("district") or location.get("displayZoneLine") or "N/A",
         "description": description or "N/A",
         "planta": _FLOOR_MAP.get(prop.get("floor")),
