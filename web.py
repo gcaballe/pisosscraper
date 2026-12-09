@@ -11,11 +11,18 @@ from common import price_per_m2
 app = Flask(__name__)
 
 
+def _m2(h):
+    """Stored €/m², or computed from price/surface for rows scraped before the column existed."""
+    return h.get("price_m2") or price_per_m2(h.get("price"), h.get("surface"))
+
+
+def _fmt_m2(v):
+    return f"{v:,} €/m²".replace(",", ".") if v else "—"
+
+
 @app.template_filter("eur_m2")
 def eur_m2(h):
-    """Stored €/m², or computed from price/surface for rows scraped before the column existed."""
-    v = h.get("price_m2") or price_per_m2(h.get("price"), h.get("surface"))
-    return f"{v:,} €/m²".replace(",", ".") if v else "—"
+    return _fmt_m2(_m2(h))
 
 PER_PAGE_DEFAULT = 50
 
@@ -32,6 +39,7 @@ form.filters input,form.filters select{padding:4px 6px}
 .b-new{background:#dcfce7;color:#166534}
 .b-removed{background:#fee2e2;color:#991b1b}
 .b-changed{background:#fef3c7;color:#92400e}
+.b-down{background:#dbeafe;color:#1e40af}
 .pie{width:180px;height:180px;border-radius:50%;margin:10px 0}
 .legend{font-size:14px;line-height:1.8}
 .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
@@ -47,10 +55,10 @@ SCANS_TPL = """
 <style>{{css}}</style></head><body>
 <nav><a href="{{url_for('scans')}}">Scans</a><a href="{{url_for('houses')}}">Houses</a><a href="{{url_for('compare')}}">Compare</a></nav>
 <h1>Scans ({{scans|length}})</h1>
-<table><tr><th>ID</th><th>Date</th><th>Website</th><th>Houses</th><th></th><th></th></tr>
+<table><tr><th>ID</th><th>Date</th><th>Website</th><th>Houses</th><th>Avg €/m²</th><th></th><th></th></tr>
 {% for s in scans %}
 <tr><td>{{s.id}}</td><td>{{s.timestamp}}</td><td>{{s.website}}</td>
-<td>{{s.real_count}}</td>
+<td>{{s.real_count}}</td><td>{{s.avg_m2}}</td>
 <td><a href="{{url_for('houses')}}?scan_id={{s.id}}">view</a></td>
 <td>{% if s.real_count and s.prev_id %}<a href="{{url_for('compare', old_id=s.prev_id, new_id=s.id)}}">compare ↔ previous</a>{% endif %}</td></tr>
 {% endfor %}</table>
@@ -155,6 +163,14 @@ def scans():
             s["real_count"] = cur.fetchone()["c"]
         cur.execute("SELECT COUNT(*) AS c FROM houses")
         total = cur.fetchone()["c"]
+        m2_by_scan = {}
+        for h in qdict(cur, "SELECT scan_id, price, surface, price_m2 FROM houses"):
+            v = _m2(h)
+            if v:
+                m2_by_scan.setdefault(h["scan_id"], []).append(v)
+    for s in scan_rows:
+        vals = m2_by_scan.get(s["id"])
+        s["avg_m2"] = _fmt_m2(round(sum(vals) / len(vals)) if vals else None)
     # Previous non-empty scan of the same portal, for the one-click compare link
     last_nonempty = {}
     for s in reversed(scan_rows):
@@ -252,11 +268,11 @@ def house_detail(hid):
         if h is None:
             return "Not found", 404
         if h.get("external_id"):
-            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, s.website, s.timestamp "
+            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, h.price_m2, s.website, s.timestamp "
                         "FROM houses h JOIN scans s ON h.scan_id=s.id "
                         "WHERE h.external_id=%s ORDER BY s.timestamp", (h["external_id"],))
         else:
-            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, s.website, s.timestamp "
+            cur.execute("SELECT h.id, h.scan_id, h.name, h.price, h.surface, h.price_m2, s.website, s.timestamp "
                         "FROM houses h JOIN scans s ON h.scan_id=s.id "
                         "WHERE h.url=%s ORDER BY s.timestamp", (h["url"],))
         history = cur.fetchall()
@@ -280,7 +296,9 @@ COMPARE_TPL = """
 <select name="new_id">{% for s in options %}<option value="{{s.id}}" {% if new_id==s.id %}selected{% endif %}>{{s.label}}</option>{% endfor %}</select>
 <select name="show">
 <option value="all" {% if show=='all' %}selected{% endif %}>all</option>
-<option value="changed" {% if show=='changed' %}selected{% endif %}>price changed</option>
+<option value="changed" {% if show=='changed' %}selected{% endif %}>price changed (up or down)</option>
+<option value="up" {% if show=='up' %}selected{% endif %}>PRICE UP only</option>
+<option value="down" {% if show=='down' %}selected{% endif %}>PRICE DOWN only</option>
 <option value="new" {% if show=='new' %}selected{% endif %}>NEW only</option>
 <option value="removed" {% if show=='removed' %}selected{% endif %}>REMOVED only</option>
 <option value="same" {% if show=='same' %}selected{% endif %}>unchanged only</option>
@@ -297,19 +315,20 @@ COMPARE_TPL = """
 <h2>{{website}}: {{old.label}} → {{new.label}}</h2>
 <div class="pie" style="background:{{pie_style}}"></div>
 <div class="legend">
-<span class="dot" style="background:#22c55e"></span>NEW: {{stats.new}}<br>
-<span class="dot" style="background:#ef4444"></span>REMOVED: {{stats.removed}}<br>
-<span class="dot" style="background:#f59e0b"></span>PRICE DIFF: {{stats.changed}}<br>
-<span class="dot" style="background:#d1d5db"></span>unchanged: {{stats.same}}<br>
+{% for c in cats %}
+<span class="dot" style="background:{{c.color}}"></span>{{c.label}}: {{c.count}}
+<span class="muted">· avg {{c.avg_m2}}{% if c.key=='removed' %} (last seen price){% endif %}</span><br>
+{% endfor %}
 <span class="muted">total unique: {{stats.total}}</span>
 </div>
 <p class="muted">{{rows|length}} row(s) shown</p>
-<table><tr><th>Status</th><th>Name</th><th>Old price</th><th>New price</th><th>Diff</th><th>Ext. ID</th></tr>
+<table><tr><th>Status</th><th>Name</th><th>Old price</th><th>New price</th><th>Diff</th><th>Old €/m²</th><th>New €/m²</th><th>Ext. ID</th></tr>
 {% for r in rows %}
-<tr><td>{% if r.status=='NEW' %}<span class="badge b-new">NEW</span>{% elif r.status=='REMOVED' %}<span class="badge b-removed">REMOVED</span>{% elif r.status %}<span class="badge b-changed">{{r.status}}</span>{% else %}—{% endif %}</td>
+<tr><td>{% if r.status=='NEW' %}<span class="badge b-new">NEW</span>{% elif r.status=='REMOVED' %}<span class="badge b-removed">REMOVED</span>{% elif r.status=='PRICE UP' %}<span class="badge b-changed">PRICE UP</span>{% elif r.status=='PRICE DOWN' %}<span class="badge b-down">PRICE DOWN</span>{% else %}—{% endif %}</td>
 <td>{% if r.link_id %}<a href="{{url_for('house_detail', hid=r.link_id)}}">{{r.name}}</a>{% else %}{{r.name}}{% endif %}<br><span class="muted">{{r.zone or ''}}</span></td>
 <td>{{r.old_price or '—'}}</td><td>{{r.new_price or '—'}}</td>
 <td class="{% if r.diff and r.diff>0 %}diff-up{% elif r.diff and r.diff<0 %}diff-down{% endif %}">{{r.diff_str or '—'}}</td>
+<td>{{r.old_m2}}</td><td>{{r.new_m2}}</td>
 <td>{{r.key}}</td></tr>
 {% endfor %}</table>
 {% endif %}
@@ -400,59 +419,78 @@ def compare():
 
     conn = get_conn()
     with conn.cursor(pymysql.cursors.DictCursor) as cur:
-        cur.execute("SELECT id, name, price, url, external_id, zone FROM houses WHERE scan_id=%s", (old_id,))
+        cur.execute("SELECT id, name, price, url, external_id, zone, surface, price_m2 FROM houses WHERE scan_id=%s", (old_id,))
         old_rows = cur.fetchall()
-        cur.execute("SELECT id, name, price, url, external_id, zone FROM houses WHERE scan_id=%s", (new_id,))
+        cur.execute("SELECT id, name, price, url, external_id, zone, surface, price_m2 FROM houses WHERE scan_id=%s", (new_id,))
         new_rows = cur.fetchall()
     om = {_row_key(r): r for r in old_rows}
     nm = {_row_key(r): r for r in new_rows}
-    rows, stats = [], {"new": 0, "removed": 0, "changed": 0, "same": 0}
+    rows, stats = [], {"new": 0, "removed": 0, "up": 0, "down": 0, "same": 0}
+    m2_values = {k: [] for k in stats}  # per-category €/m²: newer scan's data, last-seen data for REMOVED
     for key in om.keys() | nm.keys():
         o, n = om.get(key), nm.get(key)
         on, nn = _price_num(o["price"]) if o else None, _price_num(n["price"]) if n else None
+        om2, nm2 = (_m2(o) if o else None), (_m2(n) if n else None)
         if o is None:
+            cat = "new"
             rows.append({"key": key, "name": n["name"], "zone": n["zone"], "old_price": None,
                          "new_price": n["price"], "diff": None, "diff_str": "",
                          "status": "NEW", "link_id": n["id"]})
-            stats["new"] += 1
         elif n is None:
+            cat = "removed"
             rows.append({"key": key, "name": o["name"], "zone": o["zone"], "old_price": o["price"],
                          "new_price": None, "diff": None, "diff_str": "",
                          "status": "REMOVED", "link_id": o["id"]})
-            stats["removed"] += 1
         elif on is not None and nn is not None and on != nn:
             d = nn - on
+            cat = "up" if d > 0 else "down"
             rows.append({"key": key, "name": n["name"] or o["name"], "zone": n["zone"] or o["zone"],
                          "old_price": o["price"], "new_price": n["price"], "diff": d,
-                         "diff_str": f"PRICE DIFF {_fmt_diff(d)}", "status": f"PRICE DIFF {_fmt_diff(d)}",
+                         "diff_str": _fmt_diff(d), "status": "PRICE UP" if d > 0 else "PRICE DOWN",
                          "link_id": n["id"]})
-            stats["changed"] += 1
         else:
+            cat = "same"
             rows.append({"key": key, "name": (n["name"] or o["name"]), "zone": n["zone"] or o["zone"],
                          "old_price": o["price"], "new_price": n["price"], "diff": 0,
                          "diff_str": "", "status": "", "link_id": n["id"]})
-            stats["same"] += 1
+        rows[-1]["old_m2"], rows[-1]["new_m2"] = _fmt_m2(om2), _fmt_m2(nm2)
+        stats[cat] += 1
+        cat_m2 = om2 if cat == "removed" else nm2
+        if cat_m2:
+            m2_values[cat].append(cat_m2)
     stats["total"] = len(rows)
     # biggest absolute price move first, then NEW, REMOVED, unchanged last
     rows.sort(key=lambda r: (r["status"] in ("NEW", "REMOVED", ""),
                              -abs(r["diff"] or 0), r["name"] or ""))
     if show == "changed":
-        rows = [r for r in rows if r["status"].startswith("PRICE DIFF")]
+        rows = [r for r in rows if r["status"] in ("PRICE UP", "PRICE DOWN")]
+    elif show == "up":
+        rows = [r for r in rows if r["status"] == "PRICE UP"]
+    elif show == "down":
+        rows = [r for r in rows if r["status"] == "PRICE DOWN"]
     elif show == "new":
         rows = [r for r in rows if r["status"] == "NEW"]
     elif show == "removed":
         rows = [r for r in rows if r["status"] == "REMOVED"]
     elif show == "same":
         rows = [r for r in rows if not r["status"]]
-    total = max(stats["total"], 1)
-    pn, pr, pc, ps = (stats["new"] / total * 100, stats["removed"] / total * 100,
-                      stats["changed"] / total * 100, stats["same"] / total * 100)
-    pie_style = (f"conic-gradient(#22c55e 0% {pn:.1f}%, #ef4444 {pn:.1f}% {pn+pr:.1f}%, "
-                 f"#f59e0b {pn+pr:.1f}% {pn+pr+pc:.1f}%, #d1d5db {pn+pr+pc:.1f}% 100%)")
+    cats = []
+    for key, label, color in [("new", "NEW", "#22c55e"), ("removed", "REMOVED", "#ef4444"),
+                              ("up", "PRICE UP", "#f59e0b"), ("down", "PRICE DOWN", "#3b82f6"),
+                              ("same", "unchanged", "#d1d5db")]:
+        vals = m2_values[key]
+        cats.append({"key": key, "label": label, "color": color, "count": stats[key],
+                     "avg_m2": _fmt_m2(round(sum(vals) / len(vals)) if vals else None)})
+    total, acc, stops = max(stats["total"], 1), 0.0, []
+    for c in cats:
+        pct = c["count"] / total * 100
+        stops.append(f"{c['color']} {acc:.1f}% {acc + pct:.1f}%")
+        acc += pct
+    pie_style = "conic-gradient(" + ", ".join(stops) + ")"
     return render_template_string(COMPARE_TPL, css=BASE_CSS, websites=websites, website=website,
                                   options=options, rows=rows, old_id=old_id, new_id=new_id, show=show,
                                   prev_pair=prev_pair, next_pair=next_pair,
-                                  old=old, new=new, stats=stats, pie_style=pie_style, error=None)
+                                  old=old, new=new, stats=stats, cats=cats, pie_style=pie_style, error=None)
 
 
 if __name__ == "__main__":
